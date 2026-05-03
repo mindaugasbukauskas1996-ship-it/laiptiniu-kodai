@@ -49,6 +49,10 @@
 </div>
 
 <div class="card" id="filters" style="display:none">
+  <button id="locateBtn" type="button" style="background:#e8f5e9;border-color:#4caf50;color:#1b5e20">📍 Nustatyti adresą pagal vietą</button>
+  <div id="locateMsg" class="small muted" style="margin-top:6px;min-height:18px"></div>
+  <div class="hr"></div>
+
   <label>Miestas / gyvenvietė</label>
   <select id="city"></select>
 
@@ -4486,6 +4490,92 @@ Klaipėda;Aguonų g.;4;1;
     if (!el("house").value) return;
     showResult();
   });
+
+  // ---- LOCATION-BASED ADDRESS SUGGESTION ----
+  function normalizeStreetType(s) {
+    return normalize(s)
+      .replace(/\bgatvė\b/gi, 'g.')
+      .replace(/\balėja\b/gi, 'al.')
+      .replace(/\bprospektas\b/gi, 'pr.')
+      .replace(/\baikštė\b/gi, 'a.')
+      .replace(/\bskersgatvis\b/gi, 'skgt.')
+      .replace(/\bkelias\b/gi, 'kel.')
+      .replace(/\bplentas\b/gi, 'pl.')
+      .replace(/\bskveras\b/gi, 'skv.')
+      .replace(/\btakas\b/gi, 'tak.')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  async function locateAndFill() {
+    const btn = el('locateBtn');
+    const msg = el('locateMsg');
+    if (!navigator.geolocation) {
+      msg.textContent = 'Naršyklė nepalaiko geolokacijos.';
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Ieškoma...';
+    msg.textContent = 'Nustatoma vieta...';
+    try {
+      const pos = await new Promise((resolve, reject) =>
+        navigator.geolocation.getCurrentPosition(resolve, reject, {timeout: 10000, maximumAge: 30000})
+      );
+      const {latitude, longitude} = pos.coords;
+      msg.textContent = 'Gaunamas adresas...';
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&addressdetails=1`,
+        {headers: {'Accept-Language': 'lt'}}
+      );
+      if (!res.ok) throw new Error('geocoding_failed');
+      const geo = await res.json();
+      const addr = geo.address || {};
+      const rawCity = addr.city || addr.town || addr.village || '';
+      const rawStreet = normalizeStreetType(addr.road || '');
+      const rawHouse = normalize(addr.house_number || '');
+      const cities = [...new Set(entries.map(e => e.city))];
+      const cityMatch = cities.find(c => c.toLowerCase() === rawCity.toLowerCase())
+        || cities.find(c => rawCity.toLowerCase().includes(c.toLowerCase()) || c.toLowerCase().includes(rawCity.toLowerCase()));
+      if (!cityMatch) {
+        msg.innerHTML = `Rasta vieta: <b>${rawCity || 'nežinoma'}</b> – duomenų bazėje nerasta.`;
+        return;
+      }
+      el('city').value = cityMatch;
+      resetDownstream('city');
+      refreshStreets();
+      const streetMatch = streetAll.find(s => s.toLowerCase() === rawStreet.toLowerCase());
+      if (streetMatch) {
+        el('street').value = streetMatch;
+        resetDownstream('street');
+        refreshHouses();
+        const houseMatch = rawHouse ? houseAll.find(h => h.toLowerCase() === rawHouse.toLowerCase()) : null;
+        if (houseMatch) {
+          el('house').value = houseMatch;
+          showResult();
+          msg.innerHTML = `<span style="color:#2e7d32">✓ Adresas nustatytas: ${cityMatch}, ${streetMatch} ${houseMatch}</span>`;
+        } else {
+          msg.innerHTML = `<span style="color:#2e7d32">✓ Gatvė rasta: ${cityMatch}, ${streetMatch}. Pasirinkite namo numerį.</span>`;
+          if (rawHouse) { el('houseSearch').value = rawHouse; applyHouseFilter(); }
+        }
+      } else {
+        msg.innerHTML = `Rastas miestas: <b>${cityMatch}</b>. Gatvė "<b>${rawStreet || '?'}</b>" nerasta – ieškokite rankiniu būdu.`;
+        if (rawStreet) {
+          el('streetSearch').value = rawStreet.replace(/ (g|al|pr|kel|pl|skgt|skv|tak)\.$/, '').trim();
+          applyStreetFilter();
+        }
+      }
+    } catch (e) {
+      if (e.code === 1) msg.textContent = 'Prieiga prie vietos neleista. Įjunkite leidimą naršyklėje.';
+      else if (e.code === 2) msg.textContent = 'Vieta nepasiekiama.';
+      else if (e.code === 3) msg.textContent = 'Vietos paieška užtruko per ilgai.';
+      else msg.textContent = 'Nepavyko nustatyti vietos.';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '📍 Nustatyti adresą pagal vietą';
+    }
+  }
+
+  el('locateBtn').addEventListener('click', locateAndFill);
 
   // Init
   entries = loadEntries();
