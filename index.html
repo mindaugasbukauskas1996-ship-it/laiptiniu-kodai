@@ -31,6 +31,15 @@
   text-align:center;
 }
 
+#city,#street,#house{display:none}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:4px}
+.pick button{width:auto;min-width:56px;min-height:46px;padding:10px 14px;border-radius:12px;background:#fff;border:1px solid #ccc;font-weight:600;font-size:16px}
+.pick button:active{background:#e8f5e9;border-color:#4caf50}
+.pick.list{flex-direction:column;flex-wrap:nowrap;max-height:42vh;overflow:auto;border:1px solid #eee;border-radius:12px;padding:6px;-webkit-overflow-scrolling:touch}
+.pick.list button{width:100%;text-align:left}
+.pick .chosen{width:100%;display:flex;justify-content:space-between;align-items:center;background:#e8f5e9;border-color:#4caf50;color:#1b5e20}
+.pick .chosen span{font-weight:400;font-size:13px}
+.pick .hint{color:#888;font-size:14px;padding:6px 2px}
 #weather{margin-top:20px}
 #weather b{font-weight:700}
 </style>
@@ -55,14 +64,17 @@
 
   <label>Miestas / gyvenvietė</label>
   <select id="city"></select>
+  <div id="pick_city" class="pick list"></div>
 
   <label>Gatvė</label>
   <input id="streetSearch" placeholder="Ieškoti gatvės..." />
   <select id="street"></select>
+  <div id="pick_street" class="pick list"></div>
 
   <label>Namas</label>
   <input id="houseSearch" placeholder="Ieškoti namo..." />
   <select id="house"></select>
+  <div id="pick_house" class="pick"></div>
 
   <div class="small muted" id="countInfo"></div>
 
@@ -4220,6 +4232,7 @@ Klaipėda;Aguonų g.;4;1;
       selectEl.appendChild(o);
     }
     selectEl.value = "";
+    schedulePicks();
   }
 
   function resetDownstream(from){
@@ -4357,6 +4370,7 @@ Klaipėda;Aguonų g.;4;1;
 
     el("countInfo").textContent = `Įrašų: ${entries.length}`;
     el("result").style.display = "block";
+    schedulePicks();
 
     if (isAdmin()){
       el("addCity").value = city || "";
@@ -4576,6 +4590,55 @@ Klaipėda;Aguonų g.;4;1;
   }
 
   el('locateBtn').addEventListener('click', locateAndFill);
+
+  // ---- PASIRINKIMAS VIENU PASPAUDIMU (vietoj išskleidžiamų sąrašų) ----
+  const PICKS = [
+    { id: "city", search: null, up: null, hint: "" },
+    { id: "street", search: "streetSearch", up: "city", hint: "Pirma pasirinkite miestą" },
+    { id: "house", search: "houseSearch", up: "street", hint: "Pirma pasirinkite gatvę" }
+  ];
+  let pickTimer = 0;
+  function schedulePicks(){
+    if (pickTimer) return;
+    pickTimer = setTimeout(() => { pickTimer = 0; renderPicks(); }, 0);
+  }
+  function renderPicks(){
+    for (const p of PICKS){
+      const sel = el(p.id), box = el("pick_" + p.id);
+      const opts = [...sel.options].map(o => o.value).filter(Boolean);
+      box.innerHTML = "";
+      if (p.search) el(p.search).style.display = sel.value ? "none" : "";
+      if (sel.value){
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "chosen"; b.dataset.clear = "1";
+        b.append(sel.value);
+        const s = document.createElement("span"); s.textContent = "keisti"; b.appendChild(s);
+        box.appendChild(b);
+      } else if (!opts.length){
+        const h = document.createElement("div");
+        h.className = "hint";
+        h.textContent = (p.up && !el(p.up).value) ? p.hint : (p.search && el(p.search).value ? "Nieko nerasta" : "");
+        if (h.textContent) box.appendChild(h);
+      } else {
+        for (const v of opts){
+          const b = document.createElement("button");
+          b.type = "button"; b.dataset.v = v; b.textContent = v;
+          box.appendChild(b);
+        }
+      }
+    }
+  }
+  for (const p of PICKS){
+    el("pick_" + p.id).addEventListener("click", (ev) => {
+      const b = ev.target.closest("button");
+      if (!b) return;
+      const sel = el(p.id);
+      sel.value = b.dataset.clear ? "" : b.dataset.v;
+      sel.dispatchEvent(new Event("change"));
+      if (p.id === "house" && sel.value) el("result").scrollIntoView({behavior: "smooth", block: "start"});
+    });
+    el(p.id).addEventListener("change", schedulePicks);
+  }
 
   // Init
   entries = loadEntries();
